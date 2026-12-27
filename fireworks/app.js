@@ -188,7 +188,8 @@ void main(){
   if(uv.y < 0. || uv.y > 1.){ o = vec4(0.); return; }
   float lod = log2(max(uPxAng/(150.*DEG/3072.),1.));
   vec4 b = textureLod(uTex,uv,lod); if(b.a < .003){ o = vec4(0.); return; }
-  vec3 c = b.rgb + lit(textureLod(uLit,uv,max(lod-1.,0.)).rgb)*1.25*b.a;
+  float lum = dot(b.rgb,vec3(.33)); // 人眼对着亮处时，身边会暗下去
+  vec3 c = b.rgb*mix(.42,1.,smoothstep(.45,.85,lum)) + lit(textureLod(uLit,uv,max(lod-1.,0.)).rgb)*1.05*b.a;
   float wet = textureLod(uWet,uv,0.).r;
   if(d.y < 0. && wet > .02){ // 水洼里的烟花
     vec2 g = d.xz*(1.6/-d.y); float w = n(g*9.+uTime*.3)-.5; vec2 m = vec2(a.x+w*.006, -a.y+w*.012);
@@ -368,9 +369,9 @@ function glyph(ch, size) {
   }
   return a;
 }
-function write(text) {
+function write(text, turn = true) {
   const chars = [...text.trim()].slice(0, 12); if (!chars.length) return;
-  goal.yaw = home.yaw; goal.pitch = home.pitch; // 抬头看向江面上空
+  if (turn) Object.assign(goal, home); // 抬头看向江面上空
   const b = base, low = H / 2 * (1 - Math.tan(13 * DEG - home.pitch) / ty), top = 78;
   const area = { w: W * .9, h: Math.max(120, low - top) }; let best = { size: 0 };
   for (let rows = 1; rows <= 4; rows++) {
@@ -388,7 +389,7 @@ function write(text) {
 }
 
 /* ---------- 手势：转头、点放、手画 ---------- */
-let drawing = false, strokes = [], stroke = null, grab = null;
+let drawing = false, strokes = [], stroke = null, grab = null, turned = false;
 function drawInk() {
   pen.setTransform(ink.k, 0, 0, ink.k, 0, 0); pen.clearRect(0, 0, W, H); pen.lineCap = pen.lineJoin = 'round';
   for (const [w, s] of [[12, '#ff9a5a38'], [3, '#fff0d8']]) {
@@ -429,7 +430,7 @@ canvas.addEventListener('pointermove', e => {
   if (stroke) { const p = [e.clientX, e.clientY], q = stroke[stroke.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 2) { stroke.push(p); drawInk(); } }
   if (grab) {
     const dx = e.clientX - grab.x, dy = e.clientY - grab.y; if (Math.hypot(dx, dy) > 8) grab.moved = true;
-    if (grab.moved) { goal.yaw = grab.yaw - dx / W * 2 * Math.atan(tx); goal.pitch = grab.pitch + dy / H * 2 * Math.atan(ty); limit(goal); }
+    if (grab.moved) { turned = true; goal.yaw = grab.yaw - dx / W * 2 * Math.atan(tx); goal.pitch = grab.pitch + dy / H * 2 * Math.atan(ty); limit(goal); }
   }
 });
 canvas.addEventListener('pointerup', e => {
@@ -565,6 +566,6 @@ resize(); Object.assign(goal, home); Object.assign(look, home, { pitch: home.pit
 toast('正在走到江边…', 0);
 function begin() {
   $('toast').hidden = true; stir();
-  later(1.6, () => write($('say').value), 'text'); requestAnimationFrame(t => { last = t; frame(t); });
+  later(1.6, () => write($('say').value, !turned), 'text'); requestAnimationFrame(t => { last = t; frame(t); });
 }
 }
