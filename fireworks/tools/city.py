@@ -1,4 +1,4 @@
-"""用 Blender Cycles 渲染江岸城市。
+"""第 1 步: 用 Blender Cycles 渲染对岸城市的全景 (左右 ±75°, 上下 -2.5°~35°)。相机就是站在这边江堤上的人眼。
 用法: python city.py <输出目录> [缩放 0-1] [采样数]      (pip install bpy==4.5.18 pillow, Python 3.11)
 输出: base.png (带透明通道) 与 lit0/1/2.png (分别被左/中/右上空的烟花照亮)
 """
@@ -8,7 +8,7 @@ from mathutils import Matrix
 
 OUT = sys.argv[1]; SCALE = float(sys.argv[2]) if len(sys.argv) > 2 else 1; SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 96
 R = np.random.default_rng(11)
-CAM = np.array([0, -900., 5.])
+CAM = np.array([0, -230., 5.6])
 G = 4.0  # 岸上地面高度
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -61,7 +61,7 @@ def sides(cx, cy, w, dp, yaw):
     c, s = math.cos(yaw), math.sin(yaw); X = np.array([c, s, 0]); Y = np.array([-s, c, 0]); o = np.array([cx, cy, 0])
     for n, u, wid, off in ((-Y, X, w, dp / 2), (X, Y, dp, w / 2), (-X, -Y, dp, w / 2)):
         q = o + n * off
-        if n @ (CAM - q) > 8: yield Frame(q, u, n), wid
+        if n @ (CAM - q) > 1: yield Frame(q, u, n), wid
 
 def core(cx, cy, w, dp, yaw, z0, z1, c, m=WALL):
     fr = Frame([cx, cy, 0], [math.cos(yaw), math.sin(yaw), 0], [-math.sin(yaw), math.cos(yaw), 0])
@@ -162,42 +162,42 @@ def heritage(cx, cy, w, dp, floors, yaw, c):
 STONE = [(.50, .43, .34), (.42, .37, .31), (.55, .50, .42), (.36, .24, .18), (.47, .42, .37)]
 PAINT = [(.55, .48, .40), (.60, .57, .52), (.45, .36, .30), (.52, .50, .48), (.40, .42, .44), (.62, .52, .42), (.38, .27, .22)]
 TINT = [(.03, .05, .07), (.03, .06, .06), (.05, .05, .055), (.02, .03, .05)]
-x = -330; i = 0
-while x < 330:                                    # 第一排: 老建筑夹几栋住宅
+x = -900; i = 0
+while x < 900:                                    # 第一排: 老建筑夹几栋住宅
     w = R.uniform(24, 40)
     if i % 4 == 3: residential(x + w / 2, 42, w - 5, 16, R.integers(8, 13), R.uniform(-.06, .06), PAINT[R.integers(7)])
     else: heritage(x + w / 2, 42, w - 4, 20, R.integers(3, 6), R.uniform(-.05, .05), STONE[i % 5])
     x += w + R.uniform(0, 4); i += 1
-for y, lo, hi, step in ((95, 38, 72, 34), (165, 50, 96, 38), (250, 60, 112, 42)):   # 后面几排高楼
-    x = -360 - y * .1
-    while x < 360 + y * .1:
+for y, lo, hi, step in ((95, 42, 82, 34), (165, 58, 118, 38), (250, 75, 150, 42)):   # 后面几排高楼
+    x = -900
+    while x < 900:
         w = R.uniform(20, 32); h = R.uniform(lo, hi) * (.72 + .42 * math.exp(-((x - 95) / 150) ** 2) + .16 * math.exp(-((x + 190) / 70) ** 2)); yaw = R.uniform(-.45, .45)
         if y > 160 and abs(x - 95) < 34: x += 30; continue
         if R.random() < .5: residential(x, y + R.uniform(-10, 10), w, R.uniform(13, 18), int(h / 3.05), yaw, PAINT[R.integers(7)], R.uniform(.28, .5))
         else: office(x, y + R.uniform(-10, 10), w, R.uniform(18, 26), h, yaw, TINT[R.integers(4)], lit=R.uniform(.25, .55), crown=[None, (2.4, 1.5, .7), (1.2, 1.7, 2.6)][R.integers(3)])
         x += w + R.uniform(3, step - 18)
 z = G                                              # 地标塔: 逐级收分
-for w, h in ((36, 47), (31, 35), (25, 24), (17, 12)): z = office(95, 185, w, w, h, .5, (.03, .05, .075), z0=z, lit=.5, crown=(2.6, 1.8, 1), cap=False)
+for w, h in ((38, 82), (33, 62), (27, 42), (19, 22)): z = office(95, 185, w, w, h, .5, (.03, .05, .075), z0=z, lit=.5, crown=(2.6, 1.8, 1), cap=False)
 fr = Frame([95, 185, 0], [1, 0, 0], [0, 1, 0])
 for k in range(8): box(fr, 0, 0, z + 1.5 + k * 3, 3.2 - k * .38, 3.2 - k * .38, 3, (.4, .4, .42), METAL, (.5, .4, .25))
 box(fr, 0, 0, z + 25.5, .8, .8, .8, (.2, 0, 0), METAL, (9, .4, .2))
 
 # ---------- 江堤 ----------
 fr = Frame([0, 0, 0], [1, 0, 0], [0, -1, 0])
-box(fr, 0, -300, G - 2.5, 1400, 598, 5, (.13, .125, .12))
-for k in range(-90, 91): box(fr, k * 4, .0, 1.4, 3.9, 2.4, 4.6, np.array([.27, .25, .23]) * R.uniform(.75, 1.1))
-box(fr, 0, .15, 3.95, 760, 2.8, .35, (.40, .38, .35)); box(fr, 0, .9, 5.2, 760, .09, .09, (.2, .2, .2), METAL); box(fr, 0, .9, 4.75, 760, .05, .05, (.2, .2, .2), METAL)
-for k in range(-210, 211): box(fr, k * 1.75, .9, 4.6, .08, .08, 1.2, (.2, .2, .2), METAL)
-for k in range(-19, 20):
+box(fr, 0, -300, G - 2.5, 2400, 598, 5, (.13, .125, .12))
+for k in range(-240, 241): box(fr, k * 4, .0, 1.4, 3.9, 2.4, 4.6, np.array([.27, .25, .23]) * R.uniform(.75, 1.1))
+box(fr, 0, .15, 3.95, 1900, 2.8, .35, (.40, .38, .35)); box(fr, 0, .9, 5.2, 1900, .09, .09, (.2, .2, .2), METAL); box(fr, 0, .9, 4.75, 1900, .05, .05, (.2, .2, .2), METAL)
+for k in range(-300, 301): box(fr, k * 1.75, .9, 4.6, .08, .08, 1.2, (.2, .2, .2), METAL)
+for k in range(-52, 53):
     x = k * 17.5
     box(fr, x, -2.5, G + 3.1, .16, .16, 6.2, (.06, .07, .07), METAL)
     for s in (-1, 1): box(fr, x + s * .6, -2.5, G + 6.1, .5, .5, .6, (.8, .7, .6), METAL, (9, 5.4, 2.6)); 
     box(fr, x, -2.5, G + 5.7, 1.3, .1, .1, (.06, .07, .07), METAL)
     city_lights.append(((x, 2.4, G + 5.3), 420, (1, .66, .36)))
-for x in np.arange(-320, 321, 32): city_lights.append(((x + R.uniform(-6, 6), 72 + R.uniform(-4, 4), 14), 2600, (1, .6, .32)))
-for x in np.arange(-340, 341, 48): city_lights.append(((x, 130, 16), 5200, (1, .64, .38)))
-for _ in range(46):  # 江边路上的车
-    x = R.uniform(-310, 310); s = R.choice([-1, 1]); c = R.uniform(.03, .5) * np.ones(3); y = -15 if s > 0 else -19
+for x in np.arange(-890, 891, 32): city_lights.append(((x + R.uniform(-6, 6), 72 + R.uniform(-4, 4), 14), 2600, (1, .6, .32)))
+for x in np.arange(-890, 891, 48): city_lights.append(((x, 130, 16), 5200, (1, .64, .38)))
+for _ in range(110):  # 江边路上的车
+    x = R.uniform(-880, 880); s = R.choice([-1, 1]); c = R.uniform(.03, .5) * np.ones(3); y = -15 if s > 0 else -19
     box(fr, x, y, G + .65, 4.4, 1.8, .7, c, METAL); box(fr, x - .2, y, G + 1.25, 2.4, 1.6, .6, (.03, .03, .04), GLASS)
     box(fr, x + 2.25 * s, y, G + .75, .1, 1.5, .2, (1, 1, 1), METAL, (14, 13, 11)); box(fr, x - 2.25 * s, y, G + .8, .1, 1.5, .2, (1, 0, 0), METAL, (7, .4, .2))
 
@@ -230,7 +230,7 @@ def material(name, rough, metal, wall=False, leaf=False):
             L.new(mix, b.inputs['Base Color'])
         else: L.new(c.outputs['Color'], b.inputs['Base Color'])
     # 空气透视: 越远越融进天色 (只对相机光线)
-    cd = N.new('ShaderNodeCameraData'); r = N.new('ShaderNodeMapRange'); r.inputs['From Min'].default_value = 910; r.inputs['From Max'].default_value = 1230; r.inputs['To Max'].default_value = .5
+    cd = N.new('ShaderNodeCameraData'); r = N.new('ShaderNodeMapRange'); r.inputs['From Min'].default_value = 240; r.inputs['From Max'].default_value = 900; r.inputs['To Max'].default_value = .8
     lp = N.new('ShaderNodeLightPath'); mu = N.new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; L.new(cd.outputs['View Distance'], r.inputs['Value']); L.new(r.outputs[0], mu.inputs[0]); L.new(lp.outputs['Is Camera Ray'], mu.inputs[1])
     h = N.new('ShaderNodeEmission'); h.inputs['Color'].default_value = (.135, .115, .19, 1); haze_nodes.append(h)
     s = N.new('ShaderNodeMixShader'); L.new(mu.outputs[0], s.inputs[0]); L.new(b.outputs[0], s.inputs[1]); L.new(h.outputs[0], s.inputs[2]); L.new(s.outputs[0], out.inputs['Surface'])
@@ -246,7 +246,7 @@ for k in range(5):
     v = np.stack([p - a, p - b, p + a, p + b], 1).reshape(-1, 3); f = np.arange(len(v)).reshape(-1, 4)
     tv = BV * [.28, .28, 4] + [0, 0, 2]; v = np.concatenate([v, tv]); f = np.concatenate([f, BF + len(v) - 8])
     t = bpy.data.meshes.new('tree'); t.from_pydata(v.tolist(), [], f.tolist()); t.materials.append(leaf); trees.append(t)
-for k, x in enumerate(np.arange(-330, 331, 8.75)):
+for k, x in enumerate(np.arange(-890, 891, 8.75)):
     if k % 2 == 0: continue
     o = bpy.data.objects.new('t', trees[R.integers(5)]); s = R.uniform(.85, 1.3); o.matrix_world = Matrix.Translation((x + R.uniform(-1, 1), 8 + R.uniform(-1, 1), G)) @ Matrix.Rotation(R.uniform(0, 6), 4, 'Z') @ Matrix.Scale(s, 4); sc.collection.objects.link(o)
 lamps = [light('POINT', p, e, c, .25) for p, e, c in city_lights]
@@ -257,9 +257,10 @@ tc = N.new('ShaderNodeTexCoord'); sp = N.new('ShaderNodeSeparateXYZ'); rp = N.ne
 el = rp.color_ramp.elements; el[0].position = 0; el[0].color = (.30, .23, .29, 1); el[1].position = .75; el[1].color = (.05, .085, .24, 1); m_ = el.new(.22); m_.color = (.15, .16, .32, 1)
 bg = N['Background']; bg.inputs[1].default_value = 1.15
 cam = bpy.data.cameras.new('c'); co = bpy.data.objects.new('c', cam); sc.collection.objects.link(co); sc.camera = co
-co.location = CAM; co.rotation_euler = (math.pi / 2, 0, 0); cam.sensor_width = 36; cam.lens = 36 * 900 / 600; cam.shift_y = 55 / 600; cam.clip_end = 5000
+co.location = CAM; co.rotation_euler = (math.pi / 2, 0, 0); cam.clip_end = 5000; cam.type = 'PANO'; cam.panorama_type = 'EQUIRECTANGULAR'
+cam.longitude_min, cam.longitude_max = -math.radians(75), math.radians(75); cam.latitude_min, cam.latitude_max = math.radians(-2.5), math.radians(35)
 sc.render.engine = 'CYCLES'; cy = sc.cycles; cy.device = 'CPU'; cy.samples = SPP; cy.use_denoising = True; cy.denoiser = 'OPENIMAGEDENOISE'; cy.max_bounces = 4; cy.sample_clamp_indirect = 4; cy.use_adaptive_sampling = True; cy.adaptive_threshold = .03
-sc.render.resolution_x = 4096; sc.render.resolution_y = 820; sc.render.resolution_percentage = int(100 * SCALE); sc.render.film_transparent = True; sc.render.use_persistent_data = True
+sc.render.resolution_x = 4096; sc.render.resolution_y = 1024; sc.render.resolution_percentage = int(100 * SCALE); sc.render.film_transparent = True; sc.render.use_persistent_data = True
 sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'; sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'; sc.view_settings.exposure = .9
 def shot(n): sc.render.filepath = os.path.join(OUT, n); bpy.ops.render.render(write_still=True); print('done', n, flush=True)
 shot('base.png')
@@ -269,5 +270,5 @@ for l in lamps: l.hide_render = True
 for n in haze_nodes: n.inputs['Strength'].default_value = 0
 for n in emit_nodes: n.inputs['Emission Strength'].default_value = 0
 sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'; sc.view_settings.exposure = 0; cy.samples = max(16, SPP // 2)
-for i, x in enumerate((-220, 0, 220)):
-    o = light('POINT', (x, -150, 190), 9e6, (1, 1, 1), 22); shot(f'lit{i}.png'); bpy.data.objects.remove(o)
+for i, x in enumerate((-193, 0, 193)):
+    o = light('POINT', (x, -20 if x == 0 else -60, 150), 5e6, (1, 1, 1), 22); shot(f'lit{i}.png'); bpy.data.objects.remove(o)

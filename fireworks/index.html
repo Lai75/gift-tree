@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>写在天上</title>
-<meta name="claude:search" content="一个烟花互动页：输入几个字或在夜空中画一个图案，点燃后会升空绽放成烟花，倒映在江面上。可以选火药里的金属盐来换颜色，点天空放单发，也可以连放一轮。Interactive fireworks toy that turns typed words or drawings into fireworks over a city skyline.">
+<meta name="claude:search" content="第一人称的江边烟花现场：站在步道上隔江看城市，拖动可以环顾四周。输入几个字或在天上画图案，点燃后会变成烟花，照亮对岸和身边的人。可以选火药里的金属盐来换颜色，点天空放单发，也可以连放一轮。Interactive fireworks toy that turns typed words or drawings into fireworks seen in first person from a riverside promenade.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+XiaoWei&display=swap" media="print" onload="this.media='all'">
 <style>
-:root{color-scheme:dark;--ink:#fff3ee;--dim:#d5c3d6;--deep:#141a33;--rose:#ff7f86}
+:root{color-scheme:dark;--ink:#fff3ee;--dim:#d5c3d6;--deep:#05070f;--rose:#ff7f86}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--deep)}
@@ -15,7 +15,7 @@ body{color:var(--ink);font:16px/1.5 "PingFang SC","Noto Sans SC","Microsoft YaHe
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #gl{touch-action:none;cursor:crosshair}
 #ink{pointer-events:none}
-header{position:fixed;inset:0 0 auto;padding:18px 22px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+header{text-shadow:0 1px 8px #0009;position:fixed;inset:0 0 auto;padding:18px 22px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
 h1{margin:0;font:400 clamp(30px,4vw,44px)/1.1 "ZCOOL XiaoWei","Songti SC",serif}
 #hint{margin:6px 0 0;color:var(--dim);font-size:15px}
 header nav{display:flex;gap:4px;pointer-events:auto}
@@ -38,6 +38,9 @@ form{display:flex;gap:8px;align-items:center;background:#15163ad9;border-radius:
 .tools,.salts{background:#15163ab8!important;border-radius:22px}
 .tools{display:flex}
 .tools button{font-size:15px}
+header,#panel{transition:opacity .9s}
+.idle header,.idle #panel:not(:focus-within){opacity:0}
+.idle #gl{cursor:none}
 #toast{position:fixed;left:50%;top:40%;transform:translateX(-50%);background:#15163af0;padding:12px 20px;border-radius:24px;max-width:88vw}
 @media(max-width:640px){
  .row{justify-content:center}.salts button{padding:0 7px;gap:4px}#hint{font-size:14px}
@@ -46,11 +49,11 @@ form{display:flex;gap:8px;align-items:center;background:#15163ad9;border-radius:
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="夜空。点一下放一发烟花"></canvas>
+<canvas id="gl" aria-label="江边夜景。拖动或用方向键看四周，点天空放一发烟花"></canvas>
 <canvas id="ink"></canvas>
 <header>
-  <div><h1>写在天上</h1><p id="hint">点夜空，放一发</p></div>
-  <nav><button id="share" hidden>复制链接</button><button id="mute" aria-pressed="false">静音</button></nav>
+  <div><h1>写在天上</h1><p id="hint">拖动看四周，点天空放一发</p></div>
+  <nav><button id="gyro" hidden>转动手机看</button><button id="share" hidden>复制链接</button><button id="mute" aria-pressed="false">静音</button></nav>
 </header>
 <section id="panel" aria-label="烟花控制">
   <div class="row">
@@ -59,7 +62,7 @@ form{display:flex;gap:8px;align-items:center;background:#15163ad9;border-radius:
   </div>
   <form id="form">
     <input id="say" maxlength="12" autocomplete="off" aria-label="要写在天上的字" placeholder="写几个字，最多 12 个" value="新年快乐">
-    <span id="drawTip" hidden>在夜空中画，画完点燃</span>
+    <span id="drawTip" hidden>在天上画，画完点燃</span>
     <button id="clear" type="button" hidden>擦掉</button>
     <button id="go">点燃</button>
   </form>
