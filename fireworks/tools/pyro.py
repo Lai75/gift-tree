@@ -87,6 +87,7 @@ def audio(path, show, DUR, dist_of=lambda s: np.linalg.norm(s.o) / 343, spread=6
     sr = 48000; n = int((DUR + .1) * sr); r = np.random.default_rng(9); t = np.arange(n) / sr; out = np.zeros((n, 2)); dry = np.zeros((n, 2))
     bp = lambda x, a, b, k=2: sosfilt(butter(k, [a, b], 'band', fs=sr, output='sos'), x); lp = lambda x, a, k=2: sosfilt(butter(k, a, fs=sr, output='sos'), x); hp = lambda x, a: sosfilt(butter(2, a, 'high', fs=sr, output='sos'), x)
     def put(x, at, pan, g):
+        pan = min(1, max(-1, pan))
         i = int(at * sr)
         if i >= n or i < 0: return
         x = x[:n - i] * g; dry[i:i + len(x), 0] += x * math.sqrt(.5 - pan * .35); dry[i:i + len(x), 1] += x * math.sqrt(.5 + pan * .35)

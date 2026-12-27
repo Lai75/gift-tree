@@ -1,7 +1,7 @@
 """把素材合成一段"手机实拍"的烟花视频, 全程在线性光里计算。
 用法: python film.py <素材目录> <输出.mp4> [缩放] [单帧秒数,逗号分隔 -> 只出静帧 png]
 整段视频: 先 METER=1 (小缩放), 再并行若干个 RANGE=起,止, 最后不带变量运行一次。
-依赖: numba opencv-python-headless imageio-ffmpeg scipy"""
+依赖: numba "opencv-python-headless<5" imageio-ffmpeg scipy"""
 import os; os.environ['OPENCV_IO_ENABLE_OPENEXR'] = '1'
 import sys, math, subprocess
 import numpy as np, cv2
