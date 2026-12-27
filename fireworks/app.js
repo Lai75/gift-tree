@@ -68,8 +68,9 @@ void main(){
     float d = (p.y-uWater)*.42;
     if(d < 0.) return;
     p.y = uWater-d;
-    p.x += sin(p.y*.23+uTime*2.1)*(1.5+d*.05)+sin(p.y*.07-uTime)*3.;
-    a *= .17;
+    p.x += sin(p.y*.23+uTime*2.1+aMisc.z*3.)*(2.+d*.06)+sin(p.y*.07-uTime)*3.;
+    p.y += (aMisc.z-.5)*(3.+d*.16);
+    a *= .17*(.55+.45*sin(p.y*1.3+uTime*4.+p.x*.05));
   }
   gl_Position = vec4(p/uRes*2.-1., 0., 1.);
   gl_PointSize = aMisc.x*uDpr*(.55+.45*tail);
@@ -83,62 +84,85 @@ void main(){ vec2 q = gl_PointCoord*2.-1.; float r = dot(q,q);
 
 const scene = program(`
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1.,0.,1.); }`, `
-uniform vec2 uRes; uniform float uDpr, uWater, uTime, uPart; uniform sampler2D uCity;
+uniform vec2 uRes, uStrip; uniform float uDpr, uWater, uTime, uPart; uniform sampler2D uCity, uLit;
 uniform vec3 uFlashPos[6], uFlashCol[6];
 out vec4 o;
-float h(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float h(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+  return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float a = .5, s = 0.; for(int i=0;i<5;i++){ s += a*n(p); p = p*2.03+17.; a *= .5; } return s; }
+vec3 flashAt(vec2 p, float grow){ vec3 c = vec3(0.);
+  for(int i=0;i<6;i++){ vec2 d = (p-uFlashPos[i].xy)/(uFlashPos[i].z*grow); c += uFlashCol[i]*exp(-dot(d,d)); } return c; }
 vec3 sky(vec2 p){
-  float y = clamp((p.y-uWater)/(uRes.y-uWater),0.,1.);
-  vec3 c = mix(vec3(.66,.30,.40), vec3(.34,.19,.40), smoothstep(0.,.3,y));
-  c = mix(c, vec3(.105,.11,.27), smoothstep(.16,.75,y));
-  vec2 g = floor(p/2.); float s = h(g);
-  c += step(.9985,s)*smoothstep(.3,.8,y)*(.25+.3*h(g+7.))*vec3(1.,.93,.95);
-  for(int i=0;i<6;i++){ vec2 d = (p-uFlashPos[i].xy)/uFlashPos[i].z; c += uFlashCol[i]*exp(-dot(d,d)); }
+  float y = max(p.y-uWater,0.)/(uRes.y-uWater);
+  vec3 c = mix(vec3(.47,.36,.42), vec3(.27,.25,.40), smoothstep(0.,.32,y));
+  c = mix(c, vec3(.075,.10,.215), smoothstep(.12,.85,y));
+  vec2 q = vec2((p.x-uRes.x*.5)/uRes.y, y);
+  float cl = smoothstep(.46,.8, fbm(vec2(q.x*1.7+uTime*.004, y*6.5)+3.));
+  c = mix(c, c*.72+vec3(.085,.055,.075)*(1.-y), cl*.75);
+  vec2 g = floor(p/1.5); float s = h(g);
+  c += step(.9993,s)*smoothstep(.35,.9,y)*(1.-cl)*(.12+.3*h(g+7.));
+  // 烟雾被火光映亮
+  c += flashAt(p,1.)*(.45+.9*fbm(p/uRes.y*7.+uTime*.02));
   return c;
 }
-vec4 city(vec2 p){ return texture(uCity, vec2(p.x/uRes.x, 1.-(p.y-uWater)/(uRes.y*.3))); }
+vec4 city(vec2 p){
+  vec2 uv = vec2((p.x-uRes.x*.5)/uStrip.x+.5, 1.-(p.y-uWater)/uStrip.y);
+  if(uv.y < 0.) return vec4(0.);
+  vec4 b = texture(uCity, uv); vec3 l = texture(uLit, uv).rgb;
+  for(int i=0;i<6;i++){  // 三盏预渲染的灯按烟花的左右位置混合
+    float x = clamp((uFlashPos[i].x-uRes.x*.5)/uStrip.x*2.7, -1., 1.);
+    b.rgb += uFlashCol[i]*3.4*dot(l, vec3(max(-x,0.), 1.-abs(x), max(x,0.)))*b.a;
+  }
+  return b;
+}
 void main(){
   vec2 p = gl_FragCoord.xy/uDpr;
-  if(uPart < .5){ o = vec4(sky(p),1.); return; }
-  if(p.y >= uWater){ o = p.y < uWater+uRes.y*.3 ? city(p) : vec4(0.); return; }
-  float d = uWater-p.y;
-  vec2 q = vec2(p.x + sin(p.y*.35+uTime*1.7)*(1.+d*.03) + sin(p.y*.11-uTime*1.1+p.x*.01)*(1.+d*.05), uWater+d*1.7+.5);
-  vec3 c = sky(q);
-  if(q.y < uWater+uRes.y*.3){ vec4 b = city(q); c = c*(1.-b.a)+b.rgb; }
-  c = mix(c, vec3(.09,.09,.23), .35+.45*smoothstep(0.,uWater,d));
-  c += .035*sin(p.y*.9+sin(p.x*.02+uTime)*3.+uTime*2.)*(1.-d/uWater);
-  o = vec4(c,1.);
+  float dither = (h(gl_FragCoord.xy)-.5)/255.;
+  if(uPart < .5){ o = vec4(sky(p)+dither,1.); return; }
+  if(p.y >= uWater){ o = city(p); return; }
+  // 江面: 按透视摆放波浪，再把倒影沿竖直方向拉开
+  float d = uWater-p.y, z = 1./(d/uWater+.045);
+  vec2 w = vec2((p.x-uRes.x*.5)/uWater*z*2.2, z*5.);
+  float a = n(w*vec2(1.6,2.2)+vec2(uTime*.5,uTime*1.1)), b2 = n(w*vec2(3.7,5.)-vec2(uTime*.7,-uTime*1.7)), e = n(w*vec2(.5,.8)+uTime*.35);
+  float slope = (a-.5)*.9+(b2-.5)*.6+(e-.5)*.8;
+  float amp = 5.+d*.62;
+  vec3 c = vec3(0.);
+  for(int i=0;i<7;i++){
+    float k = (float(i)-3.)/3.;
+    vec2 q = vec2(p.x+(b2-.5)*(1.5+d*.05)+k*.6, uWater+abs(d*1.05+slope*amp+k*(2.+d*.2))+.5);
+    vec3 r = sky(vec2(q.x, uWater+(q.y-uWater)*1.6)); vec4 t = city(q);
+    c += r*(1.-t.a)+t.rgb;
+  }
+  c /= 7.;
+  float fres = clamp(.86-.42*d/uWater+slope*.28, .2, 1.);
+  c = mix(vec3(.022,.032,.055), c, fres);
+  o = vec4(c+dither,1.);
 }`);
 
-let W, H, dpr, water, buildSeed = 7;
-const cityTex = gl.createTexture(), emptyVao = gl.createVertexArray();
-function drawCity() {
-  const c = document.createElement('canvas'), w = c.width = Math.min(4096, Math.round(W * dpr)), k = w / W;
-  const h = c.height = Math.round(H * .3 * k), g = c.getContext('2d');
-  let s = buildSeed; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  g.scale(k, k); const base = h / k, unit = Math.min(1, H / 800);
-  for (const [fill, lo, hi, lit] of [['#4c2a58', 50, 150, 0], ['#231a45', 18, 105, .3]]) {
-    for (let x = -20; x < W + 20;) {
-      const bw = 20 + r() * 42, mid = Math.exp(-(((x / W) - .68) ** 2) * 9), bh = (lo + (hi - lo) * r() * (.45 + .8 * mid)) * unit;
-      g.fillStyle = fill; g.fillRect(x, base - bh, bw + 1, bh);
-      if (r() > .72) g.fillRect(x + bw / 2 - 1, base - bh - 16 * unit, 2, 17 * unit);
-      if (r() > .8) { g.beginPath(); g.moveTo(x, base - bh); g.lineTo(x + bw / 2, base - bh - 12 * unit); g.lineTo(x + bw, base - bh); g.fill(); }
-      if (lit) for (let yy = base - bh + 7; yy < base - 6; yy += 7) for (let xx = x + 5; xx < x + bw - 5; xx += 7)
-        if (r() < lit) { g.fillStyle = r() > .3 ? '#ffbe8ad0' : '#ffe3cda0'; g.fillRect(xx, yy, 2.6, 3.4); }
-      x += bw + (r() > .7 ? r() * 10 : 0);
-    }
-  }
-  g.fillStyle = '#17123a'; g.fillRect(0, base - 3, W, 3);
-  gl.bindTexture(gl.TEXTURE_2D, cityTex);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-  for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+let W, H, dpr, water, strip;
+const emptyVao = gl.createVertexArray();
+// 城市由 tools/city.py 用 Blender 渲染；读取完成前先是空的天际线
+function texture(src) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  for (const [a, b] of [[gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+  const img = new Image();
+  img.onload = () => {
+    gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  };
+  img.onerror = () => toast('城市图片没有载入，刷新页面再试', 6000);
+  img.src = src; return t;
 }
+const cityTex = texture('city.webp'), litTex = texture('city-lit.webp');
 function resize() {
   W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelRatio || 1, 2);
   for (const c of [canvas, ink]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   water = Math.max(H * .2, $('panel').offsetHeight + 14);
-  drawCity(); drawInk();
+  strip = Math.max(H * .34, W / 5); // 图片是 4096×820，约 5:1
+  drawInk();
 }
 
 /* ---------- 声音 ---------- */
@@ -251,13 +275,13 @@ function glyph(ch, size) {
 function write(text) {
   const chars = [...text.trim()].slice(0, 12); if (!chars.length) return;
   // 选能让字最大的行数
-  const area = { w: W * .92, h: (H - water) * .62 };
+  const floor = water + strip * .7, area = { w: W * .92, h: H - 84 - floor }; // 楼群之上、标题之下
   let best = { size: 0 };
   for (let rows = 1; rows <= 4; rows++) {
     const cols = Math.ceil(chars.length / rows), size = Math.min(area.w / cols, area.h / rows, 250);
     if (size > best.size + 4) best = { size, cols, rows };
   }
-  const { size, cols } = best, rows = Math.ceil(chars.length / cols), gap = .24, cy = water + (H - water) * .56;
+  const { size, cols } = best, rows = Math.ceil(chars.length / cols), gap = .24, cy = floor + area.h / 2;
   const wait = calm ? 0 : gap;
   chars.forEach((ch, i) => {
     if (!ch.trim()) return;
@@ -370,7 +394,9 @@ function drawBursts(mirror) {
   }
 }
 function drawScene(part) {
-  const { p, u } = scene; gl.useProgram(p); gl.bindVertexArray(emptyVao); gl.bindTexture(gl.TEXTURE_2D, cityTex);
+  const { p, u } = scene; gl.useProgram(p); gl.bindVertexArray(emptyVao);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, litTex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, cityTex);
+  gl.uniform1i(u.uCity, 0); gl.uniform1i(u.uLit, 1); gl.uniform2f(u.uStrip, strip * 4096 / 820, strip);
   gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uDpr, dpr); gl.uniform1f(u.uWater, water); gl.uniform1f(u.uTime, calm ? 0 : now); gl.uniform1f(u.uPart, part);
   const pos = new Float32Array(18).fill(1), col = new Float32Array(18);
   flashes.forEach((f, i) => { const a = Math.exp(-(now - f.born) * 2.6) * .24 * f.power; pos.set([f.x, f.y, Math.min(W, H) * .5], i * 3); col.set(f.c.map(v => v * a), i * 3); });
