@@ -6,6 +6,7 @@ import bpy, sys, math, os
 import numpy as np
 from mathutils import Matrix
 
+FILM = bool(os.environ.get('FILM'))  # 视频素材: 普通镜头、深夜、线性 EXR
 OUT = sys.argv[1]; SCALE = float(sys.argv[2]) if len(sys.argv) > 2 else 1; SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 96
 R = np.random.default_rng(11)
 CAM = np.array([0, -230., 5.6])
@@ -262,7 +263,14 @@ cam.longitude_min, cam.longitude_max = -math.radians(75), math.radians(75); cam.
 sc.render.engine = 'CYCLES'; cy = sc.cycles; cy.device = 'CPU'; cy.samples = SPP; cy.use_denoising = True; cy.denoiser = 'OPENIMAGEDENOISE'; cy.max_bounces = 4; cy.sample_clamp_indirect = 4; cy.use_adaptive_sampling = True; cy.adaptive_threshold = .03
 sc.render.resolution_x = 4096; sc.render.resolution_y = 1024; sc.render.resolution_percentage = int(100 * SCALE); sc.render.film_transparent = True; sc.render.use_persistent_data = True
 sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'; sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'; sc.view_settings.exposure = .9
-def shot(n): sc.render.filepath = os.path.join(OUT, n); bpy.ops.render.render(write_still=True); print('done', n, flush=True)
+if FILM:
+    cam.type = 'PERSP'; cam.sensor_width = 36; cam.lens = 1700 / 1300 * 36; cam.sensor_fit = 'HORIZONTAL'; co.rotation_euler = (math.radians(107), 0, math.radians(-4))
+    sc.render.resolution_x, sc.render.resolution_y = 1300, 2240; bg.inputs[1].default_value = .16
+    for n in haze_nodes: n.inputs['Color'].default_value = (.030, .024, .030, 1)
+    sc.render.image_settings.file_format = 'OPEN_EXR'; sc.render.image_settings.color_depth = '16'
+def shot(n):
+    if FILM: n = n.replace('.png', '.exr')
+    sc.render.filepath = os.path.join(OUT, n); bpy.ops.render.render(write_still=True); print('done', n, flush=True)
 shot('base.png')
 # 烟花照明层: 关掉一切别的光
 bg.inputs[1].default_value = 0
@@ -270,5 +278,5 @@ for l in lamps: l.hide_render = True
 for n in haze_nodes: n.inputs['Strength'].default_value = 0
 for n in emit_nodes: n.inputs['Emission Strength'].default_value = 0
 sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'; sc.view_settings.exposure = 0; cy.samples = max(16, SPP // 2)
-for i, x in enumerate((-193, 0, 193)):
-    o = light('POINT', (x, -20 if x == 0 else -60, 150), 5e6, (1, 1, 1), 22); shot(f'lit{i}.png'); bpy.data.objects.remove(o)
+for i, x in enumerate((-60, 75) if FILM else (-193, 0, 193)):
+    o = light('POINT', (x, -10, 115) if FILM else (x, -20 if x == 0 else -60, 150), 5e6, (1, 1, 1), 22); shot(f'lit{i}.png'); bpy.data.objects.remove(o)
