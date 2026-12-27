@@ -1,5 +1,6 @@
 """把素材合成一段"手机实拍"的烟花视频, 全程在线性光里计算。
 用法: python film.py <素材目录> <输出.mp4> [缩放] [单帧秒数,逗号分隔 -> 只出静帧 png]
+整段视频: 先 METER=1 (小缩放), 再并行若干个 RANGE=起,止, 最后不带变量运行一次。
 依赖: numba opencv-python-headless imageio-ffmpeg scipy"""
 import os; os.environ['OPENCV_IO_ENABLE_OPENEXR'] = '1'
 import sys, math, subprocess, wave
@@ -18,7 +19,7 @@ def plate(n):
     if im.shape[1] != W: im = cv2.resize(im, (W, H), interpolation=cv2.INTER_AREA if im.shape[1] > W else cv2.INTER_CUBIC)
     im[..., :3] = im[..., 2::-1]; return np.maximum(im, 0)
 city, near = plate('base'), plate('near'); clit = [plate(f'lit{i}')[..., :3] for i in (0, 1)]; nlit = [plate(f'nlit{i}')[..., :3] for i in (0, 1)]
-scr = plate('screens')[..., :3].mean(2); quads = np.load(SRC + '/screens.npy').astype(np.float32) * [W, H]
+scr = plate('screens')[..., :3].mean(2); scr = cv2.morphologyEx(scr, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (round(27 * K) | 1,) * 2)); scr = np.where(scr > .12, scr, 0); quads = np.load(SRC + '/screens.npy').astype(np.float32) * [W, H]
 
 # 每个像素的视线方向
 cp, sp, cy, sy = math.cos(PITCH), math.sin(PITCH), math.cos(YAW), math.sin(YAW)
@@ -248,13 +249,19 @@ EV0 = 2.6
 if STILLS:
     for t in STILLS:
         render(t - .05, EV0 * .7, 0); _, m_ = render(t, EV0, 0); ev = EV0 / (1 + m_ * 5); im, _ = render(t, ev, 1); print(t, round(m_, 4), round(ev, 2), flush=True); cv2.imwrite(DST.replace('.mp4', f'_{t:g}.png'), finish(im, 1, ev)[..., ::-1])
-else:
+elif os.environ.get('METER'):   # 先用小尺寸跑一遍, 记下自动曝光曲线, 这样正片可以分段并行
+    ev, L_ = EV0, []
+    for fi in range(int(DUR * FPS)):
+        L_.append(ev); _, m_ = render(fi / FPS, ev, fi); want = EV0 / (1 + m_ * 5); ev += (want - ev) * (.22 if want < ev else .045)   # 压得快, 恢复得慢
+    np.save(DST + '.ev.npy', L_)
+elif os.environ.get('RANGE'):
     import imageio_ffmpeg
-    a, b = [int(x) for x in os.environ.get('RANGE', f'0,{int(DUR * FPS)}').split(',')]
-    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{OW}x{OH}', '-r', str(FPS), '-i', '-']
-    audio(DST + '.wav'); cmd += ['-i', DST + '.wav', '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', DST]
-    ff = subprocess.Popen(cmd, stdin=subprocess.PIPE); ev = EV0
-    for fi in range(a, b):
-        im, m_ = render(fi / FPS, ev, fi); ff.stdin.write(finish(im, fi, ev).tobytes()); want = EV0 / (1 + m_ * 5); ev += (want - ev) * (.22 if want < ev else .045)   # 自动曝光: 压得快, 恢复得慢
-        if fi % 30 == 0: print(fi, round(ev, 2), flush=True)
-    ff.stdin.close(); ff.wait(); os.remove(DST + '.wav')
+    a, b = map(int, os.environ['RANGE'].split(',')); evs = np.load(DST + '.ev.npy')
+    ff = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{OW}x{OH}', '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', f'{DST}.{a:04d}.mp4'], stdin=subprocess.PIPE)
+    if a: render((a - 1) / FPS, evs[a - 1], a - 1)
+    for fi in range(a, b): ff.stdin.write(finish(render(fi / FPS, evs[fi], fi)[0], fi, evs[fi]).tobytes()); fi % 15 or print(fi, flush=True)
+    ff.stdin.close(); ff.wait()
+else:   # METER=1 -> 若干个 RANGE=起,止 -> 最后不带变量运行一次, 拼接并配上声音
+    import imageio_ffmpeg, glob
+    audio(DST + '.wav'); open(DST + '.txt', 'w').write(''.join(f"file '{os.path.abspath(p)}'\n" for p in sorted(glob.glob(DST + '.[0-9]*.mp4'))))
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', DST + '.txt', '-i', DST + '.wav', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', DST], check=True)
