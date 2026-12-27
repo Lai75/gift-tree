@@ -67,7 +67,7 @@ def water(out, scene, y0, t, F_, cp, sp, cy, sy, seed, cover):
                 lost += (1 - w) * amp * amp * .33; f *= 2.05; amp *= .97
             sg = math.sqrt(lost) + .012; r = 0.; g = 0.; e = 0.
             for j in range(NT):
-                h1 = hsh(x + j * 7919, y, seed) + 1e-6; h2 = hsh(x, y + j * 6101, seed + 7) * 6.2832; q = math.sqrt(-2 * math.log(h1)) * sg
+                h1 = hsh(x + j * 7919, y, seed) * .999998 + 1e-6; h2 = hsh(x, y + j * 6101, seed + 7) * 6.2832; q = math.sqrt(-2 * math.log(h1)) * sg
                 nx = -(sx + q * math.cos(h2)); ny = -(sz + q * math.sin(h2)); nl = 1 / math.sqrt(1 + nx * nx + ny * ny); nx *= nl; ny *= nl; nz = nl
                 dn = dx * nx + dy * ny + dz * nz; rx = dx - 2 * dn * nx; ry = dy - 2 * dn * ny; rz = abs(dz - 2 * dn * nz); Fr = .02 + .98 * (1 - min(abs(dn), 1)) ** 5
                 w_ = rx * sy * cp + ry * cy * cp + rz * sp

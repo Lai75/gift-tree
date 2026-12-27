@@ -1,8 +1,11 @@
 """在一张真实夜景照片上放烟花。现在的遮罩是按吉隆坡双子塔那张 960x540 的照片描的, 换照片要重描 SHAPES。
 用法: python film_photo.py <照片, 宽 960 的整数倍> <输出.mp4> [缩放] [秒数,逗号 -> 只出静帧]
+天台版: 设 ROOF=<film_roof.py 的输出目录>, 照片下半部换成泳池水面和天台前景
 整段: METER=1 (小缩放) -> 并行若干个 RANGE=起,止 -> 不带变量运行一次"""
-import os, sys, math, subprocess, glob
+import os; os.environ['OPENCV_IO_ENABLE_OPENEXR'] = '1'
+import sys, math, subprocess, glob
 import numpy as np, cv2
+from numba import njit, prange
 from pyro import fbm, Shell, splat, bloom, tone, audio, smooth
 SRC, DST = sys.argv[1:3]; K = float(sys.argv[3]) if len(sys.argv) > 3 else 1; STILLS = [float(x) for x in sys.argv[4].split(',')] if len(sys.argv) > 4 else None
 FPS, DUR, TOP = 30, 21.0, 116                       # TOP: 往上补的天空 (原图像素)
@@ -23,9 +26,11 @@ line = np.array([next((y for y in range(205, 262) if g[y, x] > ref[x] + .10), 23
 line = np.minimum(cv2.erode(line.astype(np.float32)[None], np.ones((1, 3)))[0], np.median(line) + 6)
 yy = np.arange(540 * 4)[:, None] / 4; hi = np.maximum(hi, (np.clip((yy - np.repeat(line, 4)[None]) * 2 + .5, 0, 1) * 255).astype(np.uint8))
 def fit(a):  return cv2.resize(a, (W, round(540 * Z)), interpolation=cv2.INTER_AREA if a.shape[1] > W else cv2.INTER_CUBIC)
+inner = cv2.erode(hi, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))); sky_g = cv2.resize(cv2.erode(cv2.GaussianBlur(g, (0, 0), 1), np.ones((9, 9))), (960 * 4, 540 * 4)); fine = cv2.resize(raw, (960 * 4, 540 * 4)).max(2)
+hi = np.maximum(inner, (hi * smooth(.05, .20, fine - sky_g)).astype(np.uint8))              # 边缘两像素按亮度抠, 免得塔边留一圈暗天空
 off = H - round(540 * Z); mask = np.zeros((H, W), np.float32); mask[off:] = cv2.GaussianBlur(fit(hi), (0, 0), .8 * K).astype(np.float32) / 255
 photo = np.zeros((H, W, 3), np.float32); photo[off:] = fit(raw).clip(0, 1)
-n = round(72 * Z); photo[:off + n] = cv2.resize(photo[off:off + n], (W, off + n), interpolation=cv2.INTER_CUBIC)       # 72 行以上是纯天空, 拉长补到顶
+ROOF = os.environ.get('ROOF'); n = round(72 * Z); photo[:off + n] = cv2.resize(photo[off:off + n], (W, off + n), interpolation=cv2.INTER_CUBIC)       # 72 行以上是纯天空, 拉长补到顶
 soft = photo * (1 - mask[..., None]); soft = cv2.GaussianBlur(soft, (0, 0), 5 * K) / (cv2.GaussianBlur(1 - mask, (0, 0), 5 * K)[..., None] + 1e-3)
 near_sky = cv2.GaussianBlur(mask, (0, 0), 5 * K)[..., None]; clean = np.where(near_sky > .02, photo, soft); photo = photo * mask[..., None] + clean * (1 - mask[..., None])
 # 反解色调曲线, 让照片回到线性光, 这样能和烟花一起曝光
@@ -35,6 +40,35 @@ lum = lin @ np.float32([.25, .65, .1]); alb = (np.clip(cv2.GaussianBlur(lin, (0,
 gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
 face = .55 + .45 * np.clip(1 - (gy - GY + 260 * M) / (420 * M), 0, 1)                      # 越高的楼面受光越多
 tw_p = cv2.GaussianBlur(rng.uniform(0, 60, (H, W)).astype(np.float32), (0, 0), 1.5 * K); tw_p = (tw_p - tw_p.mean()) * 9; far = (np.clip((off + 330 * Z - gy) / (90 * Z), 0, 1) * mask * smooth(.12, .5, lum)).astype(np.float32)
+# ---------- 天台与泳池 ----------
+HY, PF, EDGE_Y = (228 + TOP) * Z, 625 * Z, round((350.2 + TOP) * Z)
+if ROOF:
+    def plate(n_):
+        im = cv2.imread(f'{ROOF}/{n_}.exr', cv2.IMREAD_UNCHANGED).astype(np.float32); im[..., :3] = im[..., 2::-1]; return np.maximum(cv2.resize(im, (W, H), interpolation=cv2.INTER_AREA if im.shape[1] > W else cv2.INTER_LINEAR), 0)
+    roof = plate('roof'); rl = [plate(f'rlit{i}')[..., :3] for i in (0, 1)]
+@njit(fastmath=True, cache=True)
+def hsh(i, j, s): n_ = (i * 374761393 + j * 668265263 + s * 1442695041) & 0xffffffff; n_ = ((n_ ^ (n_ >> 13)) * 1274126177) & 0xffffffff; return ((n_ ^ (n_ >> 16)) & 0xffff) / 65535.
+@njit(fastmath=True, cache=True)
+def vn(x, y, s):
+    i = math.floor(x); j = math.floor(y); f = x - i; e = y - j; f = f * f * (3 - 2 * f); e = e * e * (3 - 2 * e); i = int(i); j = int(j)
+    a = hsh(i, j, s); b = hsh(i + 1, j, s); c = hsh(i, j + 1, s); d = hsh(i + 1, j + 1, s); return (a + (b - a) * f + (c - a) * e + (a - b - c + d) * f * e) * 2 - 1
+@njit(parallel=True, fastmath=True, cache=True)
+def pool(img, scene, cover, y0, hy, pf, t, seed, glow):
+    H_, W_ = img.shape[:2]; NT = 26
+    for y in prange(y0, H_):
+        for x in range(W_):
+            if cover[y, x] > .995: continue
+            dx = (x + .5 - W_ / 2) / pf; dz = (hy - y - .5) / pf; l = math.sqrt(dx * dx + 1 + dz * dz); T = 1.74 / -dz; px = dx * T; py = T; sx = 0.; sy = 0.; f = .55; amp = .016
+            for o in range(5):
+                u = px * f + t * (.22 + .13 * o); v = py * f * 1.25 - t * (.30 + .17 * o); sx += amp * vn(u + o * 17.3, v, o); sy += amp * vn(u, v + o * 31.7, o + 50); f *= 2.1; amp *= .74
+            r = 0.; g = 0.; b = 0.; Fr = 0.
+            for j in range(NT):
+                h1 = hsh(x + j * 7919, y, seed) * .999998 + 1e-6; h2 = hsh(x, y + j * 6101, seed + 7) * 6.2832; q = math.sqrt(-2 * math.log(h1)) * .0045; nx = -(sx + q * math.cos(h2)); ny = -(sy + q * math.sin(h2)); nl = 1 / math.sqrt(1 + nx * nx + ny * ny)
+                a = dx / l; c = 1 / l; e = dz / l; nx *= nl; ny *= nl; dn = a * nx + c * ny + e * nl; rx = a - 2 * dn * nx; ry = max(c - 2 * dn * ny, .05); rz = abs(e - 2 * dn * nl); k = .02 + .98 * (1 - min(abs(dn), 1)) ** 5; Fr += k
+                ui = int(W_ / 2 + rx / ry * pf); vi = int(hy - rz / ry * pf); ui = min(max(ui, 0), W_ - 1); vi = min(max(vi, 0), H_ - 1); r += scene[vi, ui, 0] * k; g += scene[vi, ui, 1] * k; b += scene[vi, ui, 2] * k
+            # 池底灯光: 青绿色, 透过水波微微晃动
+            ca = (1 - abs(vn(px * 2.1 + sx * 45 + t * .25, py * 2.1 + sy * 45, 90))) ** 2 * (1 - abs(vn(px * 3.3 - sy * 40 - t * .2, py * 3.3 + sx * 40 + t * .15, 91))) ** 2; ca = ca * .75 + .62; d = (1 - Fr / NT) * glow * ca * (.55 + .45 * math.exp(-(py - 3) * .16))
+            img[y, x, 0] = r / NT * 1.4 + d * .05; img[y, x, 1] = g / NT * 1.4 + d * .62; img[y, x, 2] = b / NT * 1.4 + d * .70
 SM = [fbm(1024, 5 + i, 1.55) for i in range(3)]
 
 # ---------- 编排 (x: 离双子塔的米数, z: 高度) ----------
@@ -60,9 +94,10 @@ def wob(t, s, f): return sum(math.sin(t * f * k * 6.283 + s * k * 1.7) / k for k
 def camera(t):
     """从高楼上望出去: 先看城市, 烟花升起后慢慢抬头"""
     u = float(smooth(.6, 6.5, t)); wd = (900 - 26 * u + 40 * float(smooth(14.5, 18.5, t))) * Z; ht = wd * 9 / 16; cx = 474 * Z + (1.6 * wob(t, 1, .09) + .12 * wob(t, 4, 1.1)) * Z; b = 536 - 116 * u + (1.4 * wob(t, 2, .08) + .12 * wob(t, 7, 1.0))
+    if ROOF: wd = (936 - 22 * float(smooth(0, 9, t)) + 26 * float(smooth(14.5, 19, t))) * Z; ht = wd * 9 / 16; b = 498 - 26 * u + (1.0 * wob(t, 2, .08) + .10 * wob(t, 7, 1.0)); cx = 480 * Z + (1.4 * wob(t, 1, .09) + .10 * wob(t, 4, 1.1)) * Z
     y1 = min((b + TOP) * Z, H - 1); y0 = max(y1 - ht, 0); cx = np.clip(cx, wd / 2, W - wd / 2); an = .0016 * wob(t, 3, .08); f = wd / OW; c, s = f * math.cos(an), f * math.sin(an)
     return np.float32([[c, -s, cx - c * OW / 2 + s * OH / 2], [s, c, y0 + ht / 2 - s * OW / 2 - c * OH / 2]])
-def render(t, ev):
+def render(t, ev, fi=0):
     FL = np.zeros((H, W, 3), np.float32); spill = np.zeros((H // 8, W // 8, 3), np.float32); tot = np.zeros(3); sy, sx = np.mgrid[0:H // 8, 0:W // 8].astype(np.float32) * 8
     for s in show:
         l = s.light(t); out = []; s.emit(t, 1 / 32, out)
@@ -72,6 +107,11 @@ def render(t, ev):
     sky = lin + spill * .0035; sky = sky * (1 - a) + a * (np.float32([.020, .024, .034]) + blur * 1.3 + spill * .020) + FL * (1 - a * .35)
     tw = 1 + .30 * far * np.sin(t * 6.5 + tw_p); cty = lin * tw[..., None] + alb * spill * (.062 * face)[..., None] + blur * .10
     o = sky * (1 - mask[..., None]) + cty * mask[..., None]
+    if ROOF:
+        o = np.ascontiguousarray(o, np.float32); o[EDGE_Y - max(1, round(1.2 * K)):EDGE_Y + 1] *= .35; pool(o, o.copy(), roof[..., 3], EDGE_Y + 1, HY, PF, t, fi & 1023, .055)
+        L = np.zeros((2, 3))
+        for s in show: w_ = np.clip((s.o[0] + 230) / 460, 0, 1); q_ = s.light(t); L[0] += q_ * (1 - w_); L[1] += q_ * w_
+        o = o * (1 - roof[..., 3:]) + roof[..., :3] * .75 + (rl[0] * L[0] + rl[1] * L[1]) * .040
     o = cv2.warpAffine(o.astype(np.float32), camera(t), (OW, OH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
     m_ = float(np.minimum(o @ np.float32([.25, .65, .1]), 1.).mean()); b = o + (bloom(o) - o * .80) * .75 * float(min(1, .35 + tot.sum() / 6)); return tone(b * ev, 2.), m_
 vy, vx = np.mgrid[-1:1:OH * 1j, -1:1:OW * 1j]; VIG = (1 - .10 * (vx ** 2 + vy ** 2) ** 1.2)[..., None].astype(np.float32); nz = [cv2.GaussianBlur(rng.normal(0, 1, (OH + 64, OW + 64, 3)).astype(np.float32), (0, 0), .7) * 1.6 for _ in range(3)]
@@ -90,8 +130,8 @@ else:
     if os.environ.get('RANGE'):
         a, b = map(int, os.environ['RANGE'].split(',')); evs = np.load(DST + '.ev.npy')
         ff = subprocess.Popen(FF + ['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{OW}x{OH}', '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', f'{DST}.{a:04d}.mp4'], stdin=subprocess.PIPE)
-        for fi in range(a, b): ff.stdin.write(finish(render(fi / FPS, evs[fi])[0], fi).tobytes()); fi % 15 or print(fi, flush=True)
+        for fi in range(a, b): ff.stdin.write(finish(render(fi / FPS, evs[fi], fi)[0], fi).tobytes()); fi % 15 or print(fi, flush=True)
         ff.stdin.close(); ff.wait()
     else:
-        audio(DST + '.wav', show, DUR, lambda s: 1.0 + abs(s.o[0]) / 1500, 400, False); open(DST + '.txt', 'w').write(''.join(f"file '{os.path.abspath(p)}'\n" for p in sorted(glob.glob(DST + '.[0-9]*.mp4'))))
+        audio(DST + '.wav', show, DUR, lambda s: 1.0 + abs(s.o[0]) / 1500, 400, bool(ROOF)); open(DST + '.txt', 'w').write(''.join(f"file '{os.path.abspath(p)}'\n" for p in sorted(glob.glob(DST + '.[0-9]*.mp4'))))
         subprocess.run(FF + ['-f', 'concat', '-safe', '0', '-i', DST + '.txt', '-i', DST + '.wav', '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', DST], check=True)
